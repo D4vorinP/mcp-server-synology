@@ -2,7 +2,19 @@
 
 ## [Unreleased]
 
+### Added
+- **Container-stop alert switch** — `synology_container_stop_alert_status` (read-only) and
+  `synology_container_stop_alert_set` switch DSM's "Container stopped unexpectedly" event
+  (`MCP_STOP_ALERT_TAG`) off and on in the notification rules named by `MCP_STOP_ALERT_RULES`, so
+  planned container stops raise no alert. DSM keeps its default rules read-only, so the channels
+  must use a custom rule; status lists the events where such a rule differs from "Warning". Each
+  write is read back, and a change to any other event stops the run.
+
 ### Fixed
+- **Image delete and prune** — `synology_container_image_delete` and
+  `synology_container_image_prune` sent `name`/`tag`, which DSM answers with error 114 "Lost
+  parameters for this API". They now send `images=[{"repository", "tags"}]`, the shape DSM's own
+  Container Manager uses.
 - **Tool profiles hold at dispatch, not only at registration** — `_dispatch_tool` now applies
   `MCP_TOOL_PROFILE` a second time, so a listed additive tool that a call's arguments make
   destructive is refused before the confirmation prompt instead of running once approved. No

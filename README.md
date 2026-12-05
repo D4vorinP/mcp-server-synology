@@ -661,6 +661,13 @@ misspelled `type` would silently take the default.
   - `enable_ipv6` (optional): Enable IPv6 (default: false)
 - **`synology_container_network_delete`** - Delete a Container Manager network
   - `name` (required): Network name
+- **`synology_container_stop_alert_status`** - Report, for each notification rule a channel uses, whether DSM's "Container stopped unexpectedly" alert is on
+  - Set `MCP_STOP_ALERT_TAG` to the event's tag (`docker_container_unexpected_exit`); without it the tool lists the candidate events
+  - For each rule in `MCP_STOP_ALERT_RULES`, lists the events whose switch differs from DSM's default "Warning" rule
+- **`synology_container_stop_alert_set`** - Switch that alert off or on in the rules named by `MCP_STOP_ALERT_RULES` (comma-separated rule ids)
+  - `enabled` (required): `false` before stopping or rebuilding containers on purpose, `true` after
+  - Refuses DSM's default rules, which DSM keeps read-only: point the channels at a custom rule first (Control Panel > Notification > Rules)
+  - Reads each rule back after the write and stops if any other event changed
 
 ### 📦 NFS Management
 - **`synology_nfs_status`** - Get NFS service status and configuration
