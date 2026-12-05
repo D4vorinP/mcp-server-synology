@@ -138,6 +138,7 @@ DESTRUCTIVE = {
     "synology_container_project_delete",
     "synology_container_image_delete",
     "synology_container_image_prune",
+    "synology_container_stop_alert_set",
     "synology_container_network_delete",
     "synology_nfs_enable",  # enable=false drops live mounts
     "synology_nfs_set_permission",

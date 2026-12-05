@@ -2374,6 +2374,14 @@ class SynologyMCPServer:
         notification = self._get_notification(base_url)
         if method_name == "stop_alert_status":
             result = notification.stop_alert_status(config.stop_alert_tag, config.stop_alert_rules)
+        elif method_name == "stop_alert_set":
+            enabled = arguments.get("enabled")
+            # A string "false" would read as true; only a JSON boolean is a decision.
+            if not isinstance(enabled, bool):
+                raise tool_failure("invalid_argument", "enabled must be true or false")
+            result = notification.set_stop_alert(
+                config.stop_alert_tag, config.stop_alert_rules, enabled
+            )
         else:
             raise ValueError(f"Unknown notification method: {method_name}")
         return self._emit_or_raise(result)

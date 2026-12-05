@@ -4,7 +4,7 @@ Declarative tool catalog: description, JSON schema, handler and MCP safety
 annotations live on one object, so a tool cannot ship without a classification.
 """
 
-from tools._common import READ_ONLY, TN, ToolSpec
+from tools._common import DESTRUCTIVE, READ_ONLY, TN, ToolSpec, nas_required
 
 TOOLS = (
     ToolSpec(
@@ -17,5 +17,24 @@ TOOLS = (
         handler="_handle_notification_call",
         handler_kwargs={"method_name": "stop_alert_status"},
         annotations=READ_ONLY,
+    ),
+    ToolSpec(
+        name="synology_container_stop_alert_set",
+        description="Switch DSM's 'Container stopped unexpectedly' alert off or on in the "
+        "configured notification rules (MCP_STOP_ALERT_RULES). Turn it off before stopping, "
+        "restarting or rebuilding containers on purpose, and on again after the last check: "
+        "while it is off, a real crash of any container sends no alert on those rules' channels.",
+        schema=nas_required(
+            {
+                "enabled": {
+                    "type": "boolean",
+                    "description": "false switches the alert off, true switches it on again",
+                }
+            },
+            ["enabled"],
+        ),
+        handler="_handle_notification_call",
+        handler_kwargs={"method_name": "stop_alert_set"},
+        annotations=DESTRUCTIVE,
     ),
 )

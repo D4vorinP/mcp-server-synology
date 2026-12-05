@@ -81,6 +81,7 @@ CONTAINER_TOOLS = [
 
 NOTIFICATION_TOOLS = [
     "synology_container_stop_alert_status",
+    "synology_container_stop_alert_set",
 ]
 
 USER_TOOLS = [

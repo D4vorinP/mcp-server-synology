@@ -5,11 +5,16 @@ rule, and a rule holds an on/off switch per event. The call shapes follow
 Control Panel's own NotificationVueBundle.js.
 """
 
+import json
 from typing import Any, Dict, List
 
 from utils.synology_api import SynologyAPIClient
 
 _STOP_TITLE = "stopped unexpectedly"
+STOP_ALERT_OFF_NOTE = (
+    "Crash alerts for every container are silent until "
+    "synology_container_stop_alert_set runs with enabled=true."
+)
 
 
 class SynologyNotification:
@@ -37,6 +42,94 @@ class SynologyNotification:
     def list_events(self) -> Dict[str, Any]:
         """List every notification event DSM knows."""
         return self._api.post(self.events_api, "list", 2)
+
+    def set_rule_event(
+        self, template_id: int, template_name: str, tag: str, enabled: bool
+    ) -> Dict[str, Any]:
+        """Switch one event in one rule; DSM keeps every event the call does not name."""
+        return self._api.post(
+            self.template_api,
+            "set",
+            1,
+            {
+                "template_id": str(template_id),
+                "template_name": json.dumps(template_name),
+                "settings": json.dumps([{"tag": tag, "enabled": enabled}]),
+            },
+        )
+
+    def set_stop_alert(
+        self, tag: str, rule_ids: List[int] | None, enabled: bool
+    ) -> Dict[str, Any]:
+        """Switch the event in the configured rules, checking every write.
+
+        Every refusal comes before the first write. Each write is read back:
+        the event must have moved and no other event in the rule may have.
+        """
+        if not tag or not rule_ids:
+            return _failure("not_configured", "Set MCP_STOP_ALERT_TAG and MCP_STOP_ALERT_RULES first")
+        rules = self.list_rules()
+        if not rules.get("success"):
+            return rules
+        by_id = {rule.get("template_id"): rule for rule in rules.get("data", {}).get("templates", [])}
+        unknown = [rid for rid in rule_ids if rid not in by_id]
+        if unknown:
+            return _failure("unknown_rule", f"No notification rule with id {_ids(unknown)}")
+        defaults = [rid for rid in rule_ids if (by_id[rid].get("config") or {}).get("is_default")]
+        if defaults:
+            return _failure(
+                "default_rule",
+                f"Rule {_ids(defaults)} is a DSM default rule, which DSM does not let anyone edit",
+            )
+        before = {}
+        for rid in rule_ids:
+            detail = self.get_rule(rid)
+            if not detail.get("success"):
+                return detail
+            before[rid] = _switches(detail)
+            if tag not in before[rid]:
+                return _failure("tag_missing", f"Rule {rid} ({by_id[rid].get('name')}) has no event {tag}")
+
+        results = []
+        error = None
+        for rid in rule_ids:
+            name = by_id[rid].get("name")
+            if error is not None:
+                outcome = "not_reached"
+            elif before[rid][tag] == enabled:
+                outcome = "unchanged"
+            else:
+                outcome, error = self._switch_one(rid, name, tag, enabled, before[rid])
+            results.append({"template_id": rid, "name": name, "result": outcome})
+
+        data: Dict[str, Any] = {
+            "enabled": enabled,
+            "rules": results,
+            "status": self.stop_alert_status(tag, rule_ids),
+        }
+        if not enabled:
+            data["note"] = STOP_ALERT_OFF_NOTE
+        response: Dict[str, Any] = {"success": error is None, "data": data}
+        if error is not None:
+            response["error"] = error
+        return response
+
+    def _switch_one(
+        self, rid: int, name: str, tag: str, enabled: bool, before: Dict[str, Any]
+    ) -> tuple[str, Dict[str, str] | None]:
+        written = self.set_rule_event(rid, name, tag, enabled)
+        if not written.get("success"):
+            return "failed", {
+                "code": "set_failed",
+                "message": f"DSM refused the change to rule {rid} ({name}): {written.get('error')}",
+            }
+        after = self.get_rule(rid)
+        if not after.get("success") or _switches(after) != {**before, tag: enabled}:
+            return "failed", {
+                "code": "verify_failed",
+                "message": f"Rule {rid} ({name}) does not read back as expected after the change",
+            }
+        return "changed", None
 
     def stop_alert_status(self, tag: str, rule_ids: List[int]) -> Dict[str, Any]:
         """Report the event's switch in every rule a channel uses.
@@ -89,6 +182,23 @@ class SynologyNotification:
             if isinstance(event, dict) and _STOP_TITLE in str(event.get("title", "")).lower()
         ]
         return {"success": True, "data": {"configured": False, "candidates": candidates}}
+
+
+def _failure(code: str, message: str) -> Dict[str, Any]:
+    return {"success": False, "error": {"code": code, "message": message}}
+
+
+def _ids(ids: List[int]) -> str:
+    return ", ".join(str(rid) for rid in ids)
+
+
+def _switches(detail: Dict[str, Any]) -> Dict[str, Any]:
+    """Every event's on/off in one rule, by tag."""
+    return {
+        event.get("tag"): event.get("enabled")
+        for event in detail.get("data", {}).get("All", [])
+        if isinstance(event, dict)
+    }
 
 
 def _find_event(detail: Dict[str, Any], tag: str) -> Dict[str, Any] | None:

@@ -200,3 +200,199 @@ def test_status_tool_is_registered_read_only(monkeypatch):
     registry = SynologyMCPServer()._tool_registry
     assert "synology_container_stop_alert_status" in registry
     assert "delete" not in registry
+
+
+# --- the set tool -------------------------------------------------------------
+
+OFF_NOTE = "Crash alerts for every container are silent until synology_container_stop_alert_set runs with enabled=true."
+
+
+class _FakeRules:
+    """Notification rules held in memory; list_rules, get_rule and set_rule_event act on them."""
+
+    def __init__(self, rules, events, *, fail_set=(), side_effect_on=()):
+        self.rules = rules
+        self.events = events
+        self.fail_set = set(fail_set)
+        self.side_effect_on = set(side_effect_on)
+        self.sets = []
+
+    def list_rules(self):
+        return _rules(*self.rules)
+
+    def get_rule(self, template_id):
+        name = next(rule["name"] for rule in self.rules if rule["template_id"] == template_id)
+        return _detail(name, self.events[template_id])
+
+    def set_rule_event(self, template_id, template_name, tag, enabled):
+        self.sets.append((template_id, template_name, tag, enabled))
+        if template_id in self.fail_set:
+            return {"success": False, "error": {"code": 400}}
+        self.events[template_id][tag] = enabled
+        if template_id in self.side_effect_on:
+            self.events[template_id]["Other"] = not self.events[template_id]["Other"]
+        return {"success": True}
+
+
+def _wired(fake):
+    notification = _notification()
+    for method in ("list_rules", "get_rule", "set_rule_event"):
+        setattr(notification, method, getattr(fake, method))
+    return notification
+
+
+def _three_rules(tag_state=True):
+    rules = [
+        _rule(7, "Home", used_by=[{"target_type": "pushservice"}]),
+        _rule(8, "Mail rule", used_by=[{"target_type": "mail"}]),
+        _rule(10, "Webhook rule", used_by=[{"target_type": "webhook"}]),
+    ]
+    events = {rid: {TAG: tag_state, "Other": True} for rid in (7, 8, 10)}
+    return rules, events
+
+
+def test_set_rule_event_wire_format():
+    notification = _notification()
+
+    with patch("utils.synology_api.requests.post", side_effect=[_ok({})]) as post:
+        notification.set_rule_event(7, "Home", TAG, False)
+
+    data = post.call_args.kwargs["data"]
+    assert (data["api"], data["method"], data["version"]) == (TEMPLATE_API, "set", "1")
+    assert data["template_id"] == "7"
+    assert data["template_name"] == '"Home"'
+    assert json.loads(data["settings"]) == [{"tag": TAG, "enabled": False}]
+
+
+def test_set_off_writes_only_configured_rules_and_verifies():
+    fake = _FakeRules(*_three_rules())
+
+    result = _wired(fake).set_stop_alert(TAG, [7, 8], False)
+
+    assert fake.sets == [(7, "Home", TAG, False), (8, "Mail rule", TAG, False)]
+    assert result["success"] is True
+    assert result["data"]["enabled"] is False
+    assert [(r["template_id"], r["result"]) for r in result["data"]["rules"]] == [(7, "changed"), (8, "changed")]
+    assert result["data"]["note"] == OFF_NOTE
+    assert fake.events[10][TAG] is True
+    assert {r["template_id"]: r["enabled"] for r in result["data"]["status"]["data"]["rules"]} == {7: False, 8: False, 10: True}
+
+
+def test_set_on_carries_no_note():
+    fake = _FakeRules(*_three_rules(tag_state=False))
+
+    result = _wired(fake).set_stop_alert(TAG, [7], True)
+
+    assert result["success"] is True
+    assert fake.events[7][TAG] is True
+    assert "note" not in result["data"]
+
+
+def test_set_refuses_default_rule():
+    rules, events = _three_rules()
+    rules[0] = _rule(7, "Warning", default=True, used_by=[{"target_type": "mail"}])
+    fake = _FakeRules(rules, events)
+
+    result = _wired(fake).set_stop_alert(TAG, [7, 8], False)
+
+    assert result["success"] is False
+    assert result["error"]["code"] == "default_rule"
+    assert "7" in result["error"]["message"]
+    assert fake.sets == []
+
+
+def test_set_refuses_unknown_rule():
+    fake = _FakeRules(*_three_rules())
+
+    result = _wired(fake).set_stop_alert(TAG, [7, 99], False)
+
+    assert result["error"]["code"] == "unknown_rule"
+    assert "99" in result["error"]["message"]
+    assert fake.sets == []
+
+
+def test_set_refuses_rule_without_tag():
+    rules, events = _three_rules()
+    del events[8][TAG]
+    fake = _FakeRules(rules, events)
+
+    result = _wired(fake).set_stop_alert(TAG, [7, 8], False)
+
+    assert result["error"]["code"] == "tag_missing"
+    assert "8" in result["error"]["message"]
+    assert fake.sets == []
+
+
+@pytest.mark.parametrize(("tag", "rule_ids"), [("", [7]), (TAG, []), (TAG, None)])
+def test_set_refuses_when_not_configured(tag, rule_ids):
+    fake = _FakeRules(*_three_rules())
+
+    result = _wired(fake).set_stop_alert(tag, rule_ids, False)
+
+    assert result["error"]["code"] == "not_configured"
+    assert fake.sets == []
+
+
+def test_set_is_idempotent():
+    fake = _FakeRules(*_three_rules(tag_state=False))
+
+    result = _wired(fake).set_stop_alert(TAG, [7, 8], False)
+
+    assert fake.sets == []
+    assert result["success"] is True
+    assert [r["result"] for r in result["data"]["rules"]] == ["unchanged", "unchanged"]
+
+
+def test_set_partial_failure_names_each_rule():
+    rules, events = _three_rules()
+    fake = _FakeRules(rules, events, fail_set={8})
+
+    result = _wired(fake).set_stop_alert(TAG, [7, 8, 10], False)
+
+    assert result["success"] is False
+    assert result["error"]["code"] == "set_failed"
+    assert [r["result"] for r in result["data"]["rules"]] == ["changed", "failed", "not_reached"]
+    assert fake.events[7][TAG] is False
+    assert fake.events[10][TAG] is True
+
+
+def test_set_detects_side_effect():
+    rules, events = _three_rules()
+    fake = _FakeRules(rules, events, side_effect_on={7})
+
+    result = _wired(fake).set_stop_alert(TAG, [7, 8], False)
+
+    assert result["success"] is False
+    assert result["error"]["code"] == "verify_failed"
+    assert [r["result"] for r in result["data"]["rules"]] == ["failed", "not_reached"]
+
+
+def test_set_handler_refuses_non_boolean_enabled(monkeypatch):
+    import mcp_server
+    from mcp_server import SynologyMCPServer, ToolFailureError
+
+    monkeypatch.setattr(mcp_server.config, "stop_alert_tag", TAG)
+    monkeypatch.setattr(mcp_server.config, "stop_alert_rules", [7])
+    server = SynologyMCPServer()
+    module = MagicMock()
+    with patch.object(server, "_get_base_url", return_value="https://nas:5001"), patch.object(
+        server, "_get_notification", return_value=module
+    ):
+        with pytest.raises(ToolFailureError) as failure:
+            asyncio.run(server._handle_notification_call({"enabled": "false"}, "stop_alert_set"))
+
+    assert failure.value.payload["error"]["code"] == "invalid_argument"
+    module.set_stop_alert.assert_not_called()
+
+
+def test_set_tool_is_registered_destructive(monkeypatch):
+    import mcp_server
+    from mcp_server import SynologyMCPServer
+    from tools import ALL_TOOLS, DESTRUCTIVE
+
+    spec = next(spec for spec in ALL_TOOLS if spec.name == "synology_container_stop_alert_set")
+    assert spec.annotations == DESTRUCTIVE
+    assert spec.schema["required"] == ["enabled"]
+
+    monkeypatch.setattr(mcp_server.config, "tool_profile", "no_destructive")
+    assert "synology_container_stop_alert_set" not in SynologyMCPServer()._tool_registry
