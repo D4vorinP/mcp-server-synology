@@ -34,6 +34,7 @@ from health import SynologyHealth
 from iscsi import SynologyISCSI
 from iscsi.synology_iscsi import _uuid_list
 from nfs import SynologyNFS
+from notification import SynologyNotification
 from paths import (
     PathOutsideRootsError,
     admit_write,
@@ -167,6 +168,7 @@ class SynologyMCPServer:
         self.downloadstation_instances: Dict[str, SynologyDownloadStation] = {}
         self.health_instances: Dict[str, SynologyHealth] = {}
         self.container_instances: Dict[str, SynologyContainer] = {}
+        self.notification_instances: Dict[str, SynologyNotification] = {}
         self.nfs_instances: Dict[str, SynologyNFS] = {}
         self.iscsi_instances: Dict[str, SynologyISCSI] = {}
         self.reverse_proxy_instances: Dict[str, SynologyReverseProxy] = {}
@@ -529,6 +531,21 @@ class SynologyMCPServer:
             )
 
         return self.container_instances[base_url]
+
+    def _get_notification(self, base_url: str) -> SynologyNotification:
+        """Get or create the notification-rules instance for a base URL."""
+        if base_url not in self.sessions:
+            raise Exception(f"No active session for {base_url}. Please login first.")
+
+        if base_url not in self.notification_instances:
+            self.notification_instances[base_url] = SynologyNotification(
+                base_url,
+                self.sessions[base_url],
+                verify_ssl=config.verify_ssl_for(base_url),
+                syno_token=self.syno_tokens.get(base_url),
+            )
+
+        return self.notification_instances[base_url]
 
     def _get_nfs(self, base_url: str) -> SynologyNFS:
         """Get or create NFS instance for a base URL."""
@@ -1022,6 +1039,7 @@ class SynologyMCPServer:
             self.downloadstation_instances,
             self.health_instances,
             self.container_instances,
+            self.notification_instances,
             self.nfs_instances,
             self.iscsi_instances,
             self.reverse_proxy_instances,
@@ -2340,6 +2358,24 @@ class SynologyMCPServer:
         else:
             raise ValueError(f"Unknown container method: {method_name}")
 
+        return self._emit_or_raise(result)
+
+    async def _handle_notification_call(
+        self, arguments: dict, method_name: str
+    ) -> list[types.TextContent]:
+        """Handle the container-stop alert switch."""
+        if config.stop_alert_rules is None:
+            raise tool_failure(
+                "not_configured",
+                f"MCP_STOP_ALERT_RULES is not a comma-separated list of rule ids: "
+                f"{config.stop_alert_rules_raw!r}",
+            )
+        base_url = self._get_base_url(arguments)
+        notification = self._get_notification(base_url)
+        if method_name == "stop_alert_status":
+            result = notification.stop_alert_status(config.stop_alert_tag, config.stop_alert_rules)
+        else:
+            raise ValueError(f"Unknown notification method: {method_name}")
         return self._emit_or_raise(result)
 
     # ------------------------------------------------------------------

@@ -32,6 +32,7 @@ from tools._common import READ_ONLY as READ_ONLY_ANNOTATIONS
 # Changes nothing on the NAS.
 READ_ONLY = {
     "synology_status",
+    "synology_container_stop_alert_status",
     "synology_list_nas",
     "list_shares",
     "list_directory",

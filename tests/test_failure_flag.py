@@ -79,6 +79,10 @@ CONTAINER_TOOLS = [
     "synology_container_network_delete",
 ]
 
+NOTIFICATION_TOOLS = [
+    "synology_container_stop_alert_status",
+]
+
 USER_TOOLS = [
     "synology_list_users",
     "synology_get_user",
@@ -97,6 +101,7 @@ GETTERS = {
     "_get_health": HEALTH_TOOLS,
     "_get_nfs": NFS_TOOLS,
     "_get_container": CONTAINER_TOOLS,
+    "_get_notification": NOTIFICATION_TOOLS,
     "_get_usermgr": USER_TOOLS,
 }
 

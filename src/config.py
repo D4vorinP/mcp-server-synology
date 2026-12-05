@@ -18,6 +18,14 @@ from paths import normalize_roots
 # Setup logger
 logger = logging.getLogger("synology-mcp")
 
+
+def parse_rule_ids(raw: str) -> Optional[List[int]]:
+    """Comma-separated rule ids; [] when empty, None when any part is not a number."""
+    parts = [part.strip() for part in raw.split(",") if part.strip()]
+    if not all(part.isdigit() for part in parts):
+        return None
+    return [int(part) for part in parts]
+
 # XDG Base Directory Specification: ~/.config/synology-mcp/
 XDG_CONFIG_HOME: Path = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
 CONFIG_DIR = XDG_CONFIG_HOME / "synology-mcp"
@@ -107,6 +115,13 @@ class SynologyConfig:
         #   no_destructive — read-only + additive tools only
         #   read_only      — read-only tools only
         self.tool_profile = os.getenv("MCP_TOOL_PROFILE", "full").lower()
+
+        # The container-stop alert switch: the DSM event tag, and the notification
+        # rules (template ids) it acts on. None marks a malformed list, so the
+        # tools refuse instead of switching rules nobody chose.
+        self.stop_alert_tag = os.getenv("MCP_STOP_ALERT_TAG", "").strip()
+        self.stop_alert_rules_raw = os.getenv("MCP_STOP_ALERT_RULES", "")
+        self.stop_alert_rules = parse_rule_ids(self.stop_alert_rules_raw)
 
         # Optional allow-list for File Station writes, shared by every NAS;
         # empty means every share. A NAS entry overrides it with

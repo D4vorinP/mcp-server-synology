@@ -12,6 +12,7 @@ from tools.file_station import TOOLS as _FILE_STATION
 from tools.health import TOOLS as _HEALTH
 from tools.iscsi import TOOLS as _ISCSI
 from tools.nfs import TOOLS as _NFS
+from tools.notification import TOOLS as _NOTIFICATION
 from tools.reverse_proxy import TOOLS as _REVERSE_PROXY
 from tools.session import LOGIN_TOOL, LOGOUT_TOOL
 from tools.session import TOOLS as _SESSION
@@ -27,6 +28,7 @@ _ALL = (
     *_UPDATE_SECURITY,
     *_ISCSI,
     *_CONTAINER,
+    *_NOTIFICATION,
     *_NFS,
     *_SHARES,
     *_REVERSE_PROXY,
