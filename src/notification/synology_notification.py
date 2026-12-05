@@ -109,6 +109,12 @@ class SynologyNotification:
         }
         if not enabled:
             data["note"] = STOP_ALERT_OFF_NOTE
+        unused = [rid for rid in rule_ids if not by_id[rid].get("used_by")]
+        if unused:
+            data["warning"] = (
+                f"Rule {_ids(unused)} is used by no channel, so switching it changes no alert; "
+                "the status shows which rules the channels use now."
+            )
         response: Dict[str, Any] = {"success": error is None, "data": data}
         if error is not None:
             response["error"] = error
@@ -124,10 +130,24 @@ class SynologyNotification:
                 "message": f"DSM refused the change to rule {rid} ({name}): {written.get('error')}",
             }
         after = self.get_rule(rid)
-        if not after.get("success") or _switches(after) != {**before, tag: enabled}:
+        if not after.get("success"):
+            return "failed", {
+                "code": "verify_failed",
+                "message": f"Rule {rid} ({name}) could not be read back after the change",
+            }
+        found = _switches(after)
+        expected = {**before, tag: enabled}
+        if found != expected:
+            # What a hand restore needs: each event that moved, with its value before the write.
+            changed = [
+                {"tag": event, "before": before.get(event), "after": found.get(event)}
+                for event in sorted(set(expected) | set(found), key=str)
+                if found.get(event) != expected.get(event)
+            ]
             return "failed", {
                 "code": "verify_failed",
                 "message": f"Rule {rid} ({name}) does not read back as expected after the change",
+                "changed_events": changed,
             }
         return "changed", None
 
@@ -147,9 +167,10 @@ class SynologyNotification:
         report = []
         for rule in rules.get("data", {}).get("templates", []):
             used_by = [use for use in rule.get("used_by") or [] if isinstance(use, dict)]
-            if not used_by:
-                continue
             template_id = rule.get("template_id")
+            # A configured rule stays visible even when no channel uses it any more.
+            if not used_by and template_id not in rule_ids:
+                continue
             detail = self.get_rule(template_id)
             if not detail.get("success"):
                 return detail
@@ -167,6 +188,20 @@ class SynologyNotification:
                     "switched": template_id in rule_ids,
                 }
             )
+        listed = {rule.get("template_id") for rule in rules.get("data", {}).get("templates", [])}
+        report.extend(
+            {
+                "template_id": rid,
+                "name": None,
+                "is_default": None,
+                "channels": [],
+                "enabled": None,
+                "switched": True,
+                "missing": True,
+            }
+            for rid in rule_ids
+            if rid not in listed
+        )
         return {
             "success": True,
             "data": {"configured": True, "tag": tag, "title": title, "rules": report},

@@ -396,3 +396,48 @@ def test_set_tool_is_registered_destructive(monkeypatch):
 
     monkeypatch.setattr(mcp_server.config, "tool_profile", "no_destructive")
     assert "synology_container_stop_alert_set" not in SynologyMCPServer()._tool_registry
+
+
+# --- final review fixes ---------------------------------------------------------
+
+
+def test_status_lists_configured_rules_not_in_use():
+    notification = _notification()
+    rules = _rules(
+        _rule(7, "Home", used_by=[{"target_type": "pushservice"}]),
+        _rule(8, "Spare"),
+    )
+    details = {7: _detail("Home", {TAG: True}), 8: _detail("Spare", {TAG: True})}
+
+    with patch.object(notification, "list_rules", return_value=rules), patch.object(
+        notification, "get_rule", side_effect=details.__getitem__
+    ):
+        result = notification.stop_alert_status(TAG, [7, 8, 99])
+
+    assert result["data"]["rules"] == [
+        {"template_id": 7, "name": "Home", "is_default": False, "channels": ["pushservice"], "enabled": True, "switched": True},
+        {"template_id": 8, "name": "Spare", "is_default": False, "channels": [], "enabled": True, "switched": True},
+        {"template_id": 99, "name": None, "is_default": None, "channels": [], "enabled": None, "switched": True, "missing": True},
+    ]
+
+
+def test_set_warns_when_a_configured_rule_has_no_channel():
+    rules, events = _three_rules()
+    rules[1] = _rule(8, "Mail rule")
+    fake = _FakeRules(rules, events)
+
+    result = _wired(fake).set_stop_alert(TAG, [7, 8], False)
+
+    assert result["success"] is True
+    assert "8" in result["data"]["warning"]
+    assert "no channel" in result["data"]["warning"]
+
+
+def test_set_verify_failure_names_the_events_that_changed():
+    rules, events = _three_rules()
+    fake = _FakeRules(rules, events, side_effect_on={7})
+
+    result = _wired(fake).set_stop_alert(TAG, [7], False)
+
+    assert result["error"]["code"] == "verify_failed"
+    assert result["error"]["changed_events"] == [{"tag": "Other", "before": True, "after": False}]
