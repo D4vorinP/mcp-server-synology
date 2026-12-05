@@ -163,9 +163,19 @@ class SynologyNotification:
         rules = self.list_rules()
         if not rules.get("success"):
             return rules
+        templates = rules.get("data", {}).get("templates", [])
+        warning_id, warning = None, None
+        if rule_ids:
+            warning_rule = _warning_rule(templates)
+            if warning_rule is not None:
+                warning_id = warning_rule.get("template_id")
+                detail = self.get_rule(warning_id)
+                if not detail.get("success"):
+                    return detail
+                warning = _switches(detail)
         title = None
         report = []
-        for rule in rules.get("data", {}).get("templates", []):
+        for rule in templates:
             used_by = [use for use in rule.get("used_by") or [] if isinstance(use, dict)]
             template_id = rule.get("template_id")
             # A configured rule stays visible even when no channel uses it any more.
@@ -177,18 +187,26 @@ class SynologyNotification:
             event = _find_event(detail, tag)
             if event is not None and title is None:
                 title = event.get("title")
-            report.append(
-                {
-                    "template_id": template_id,
-                    "name": rule.get("name"),
-                    "is_default": bool((rule.get("config") or {}).get("is_default")),
-                    # Only the channel kind: a use also carries addresses and webhook names.
-                    "channels": sorted({use["target_type"] for use in used_by if use.get("target_type")}),
-                    "enabled": event.get("enabled") if event is not None else None,
-                    "switched": template_id in rule_ids,
-                }
-            )
-        listed = {rule.get("template_id") for rule in rules.get("data", {}).get("templates", [])}
+            entry = {
+                "template_id": template_id,
+                "name": rule.get("name"),
+                "is_default": bool((rule.get("config") or {}).get("is_default")),
+                # Only the channel kind: a use also carries addresses and webhook names.
+                "channels": sorted({use["target_type"] for use in used_by if use.get("target_type")}),
+                "enabled": event.get("enabled") if event is not None else None,
+                "switched": template_id in rule_ids,
+            }
+            if warning is not None and entry["switched"] and template_id != warning_id:
+                # A switched rule stands in for DSM's "Warning" rule; any other event
+                # it handles differently is an alert that may have gone quiet.
+                own = _switches(detail)
+                entry["differs_from_warning"] = [
+                    {"tag": other, "rule": own.get(other), "warning": warning.get(other)}
+                    for other in sorted(set(own) | set(warning), key=str)
+                    if other != tag and own.get(other) != warning.get(other)
+                ]
+            report.append(entry)
+        listed = {rule.get("template_id") for rule in templates}
         report.extend(
             {
                 "template_id": rid,
@@ -217,6 +235,15 @@ class SynologyNotification:
             if isinstance(event, dict) and _STOP_TITLE in str(event.get("title", "")).lower()
         ]
         return {"success": True, "data": {"configured": False, "candidates": candidates}}
+
+
+def _warning_rule(templates: List[Dict[str, Any]]) -> Dict[str, Any] | None:
+    """DSM's built-in "Warning" rule, found the way Control Panel finds it."""
+    for rule in templates:
+        config = rule.get("config") or {}
+        if config.get("is_default") and config.get("default_type") == "Warning":
+            return rule
+    return None
 
 
 def _failure(code: str, message: str) -> Dict[str, Any]:

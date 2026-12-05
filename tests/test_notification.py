@@ -441,3 +441,45 @@ def test_set_verify_failure_names_the_events_that_changed():
 
     assert result["error"]["code"] == "verify_failed"
     assert result["error"]["changed_events"] == [{"tag": "Other", "before": True, "after": False}]
+
+
+# --- the configured rule against DSM's "Warning" rule ------------------------------
+
+
+def _warning_rule(template_id=2):
+    rule = _rule(template_id, "Warning", default=True)
+    rule["config"]["default_type"] = "Warning"
+    return rule
+
+
+def test_status_compares_switched_rules_with_warning():
+    notification = _notification()
+    rules = _rules(_warning_rule(), _rule(4, "My Custom Rule", used_by=[{"target_type": "mail"}]))
+    details = {
+        2: _detail("Warning", {TAG: True, "DiskFull": True, "UpsLow": True, "Info": False}),
+        4: _detail("My Custom Rule", {TAG: False, "DiskFull": True, "UpsLow": False, "Info": False}),
+    }
+
+    with patch.object(notification, "list_rules", return_value=rules), patch.object(
+        notification, "get_rule", side_effect=details.__getitem__
+    ) as get_rule:
+        result = notification.stop_alert_status(TAG, [4])
+
+    [entry] = result["data"]["rules"]
+    assert entry["template_id"] == 4
+    assert entry["differs_from_warning"] == [{"tag": "UpsLow", "rule": False, "warning": True}]
+    assert get_rule.call_count == 2
+
+
+def test_status_reports_no_difference_when_the_copy_matches_warning():
+    notification = _notification()
+    rules = _rules(_warning_rule(), _rule(4, "My Custom Rule", used_by=[{"target_type": "mail"}]))
+    same = {TAG: True, "DiskFull": True, "Info": False}
+    details = {2: _detail("Warning", same), 4: _detail("My Custom Rule", dict(same))}
+
+    with patch.object(notification, "list_rules", return_value=rules), patch.object(
+        notification, "get_rule", side_effect=details.__getitem__
+    ):
+        result = notification.stop_alert_status(TAG, [4])
+
+    assert result["data"]["rules"][0]["differs_from_warning"] == []
