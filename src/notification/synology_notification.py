@@ -11,6 +11,8 @@ from typing import Any, Dict, List
 from utils.synology_api import SynologyAPIClient
 
 _STOP_TITLE = "stopped unexpectedly"
+# The client's codes for a call that got no answer from DSM: the write may still have landed.
+_NO_ANSWER = frozenset({"network_error", "unknown_error"})
 STOP_ALERT_OFF_NOTE = (
     "Crash alerts for every container are silent until "
     "synology_container_stop_alert_set runs with enabled=true."
@@ -125,6 +127,13 @@ class SynologyNotification:
     ) -> tuple[str, Dict[str, str] | None]:
         written = self.set_rule_event(rid, name, tag, enabled)
         if not written.get("success"):
+            code = (written.get("error") or {}).get("code")
+            if code in _NO_ANSWER:
+                return "unknown", {
+                    "code": "set_unknown",
+                    "message": f"DSM did not answer the change to rule {rid} ({name}): {code}. "
+                    "Its state is unknown; data.status shows what DSM reads now.",
+                }
             return "failed", {
                 "code": "set_failed",
                 "message": f"DSM refused the change to rule {rid} ({name}): {written.get('error')}",

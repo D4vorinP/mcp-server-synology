@@ -702,6 +702,8 @@ class SynologyMCPServer:
             "synology_autoblock_allow_add",
             "synology_autoblock_allow_remove",
             "synology_https_redirect_set",
+            "synology_container_stop_alert_status",
+            "synology_container_stop_alert_set",
         }
     )
 
@@ -2370,17 +2372,19 @@ class SynologyMCPServer:
                 f"MCP_STOP_ALERT_RULES is not a comma-separated list of rule ids: "
                 f"{config.stop_alert_rules_raw!r}",
             )
-        base_url = self._get_base_url(arguments)
+        base_url = await self._resolve_base_url(arguments)
         notification = self._get_notification(base_url)
         if method_name == "stop_alert_status":
-            result = notification.stop_alert_status(config.stop_alert_tag, config.stop_alert_rules)
+            result = await asyncio.to_thread(
+                notification.stop_alert_status, config.stop_alert_tag, config.stop_alert_rules
+            )
         elif method_name == "stop_alert_set":
             enabled = arguments.get("enabled")
             # A string "false" would read as true; only a JSON boolean is a decision.
             if not isinstance(enabled, bool):
                 raise tool_failure("invalid_argument", "enabled must be true or false")
-            result = notification.set_stop_alert(
-                config.stop_alert_tag, config.stop_alert_rules, enabled
+            result = await asyncio.to_thread(
+                notification.set_stop_alert, config.stop_alert_tag, config.stop_alert_rules, enabled
             )
         else:
             raise ValueError(f"Unknown notification method: {method_name}")

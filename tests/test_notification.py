@@ -483,3 +483,80 @@ def test_status_reports_no_difference_when_the_copy_matches_warning():
         result = notification.stop_alert_status(TAG, [4])
 
     assert result["data"]["rules"][0]["differs_from_warning"] == []
+
+
+# --- after the review's minor findings ----------------------------------------------
+
+
+def test_set_without_an_answer_reports_the_state_unknown():
+    rules, events = _three_rules()
+    fake = _FakeRules(rules, events)
+
+    def no_answer(template_id, template_name, tag, enabled):
+        fake.sets.append((template_id, template_name, tag, enabled))
+        return {"success": False, "error": {"code": "network_error", "message": "Read timed out"}}
+
+    fake.set_rule_event = no_answer
+    result = _wired(fake).set_stop_alert(TAG, [7, 8], False)
+
+    assert result["success"] is False
+    assert result["error"]["code"] == "set_unknown"
+    assert "unknown" in result["error"]["message"]
+    assert [r["result"] for r in result["data"]["rules"]] == ["unknown", "not_reached"]
+
+
+def test_alert_handler_resolves_the_nas_and_calls_dsm_off_the_event_loop(monkeypatch):
+    import threading
+    from unittest.mock import AsyncMock
+
+    import mcp_server
+    from mcp_server import SynologyMCPServer
+
+    monkeypatch.setattr(mcp_server.config, "stop_alert_tag", TAG)
+    monkeypatch.setattr(mcp_server.config, "stop_alert_rules", [4])
+    server = SynologyMCPServer()
+    dsm_threads = []
+    module = MagicMock()
+    module.stop_alert_status.side_effect = lambda tag, rule_ids: (
+        dsm_threads.append(threading.get_ident()) or {"success": True, "data": {}}
+    )
+
+    async def run():
+        await server._handle_notification_call({}, "stop_alert_status")
+        return threading.get_ident()
+
+    with patch.object(
+        server, "_resolve_base_url", new=AsyncMock(return_value="https://nas:5001")
+    ) as resolve, patch.object(
+        server, "_get_base_url", side_effect=AssertionError("resolved on the event loop")
+    ), patch.object(server, "_get_notification", return_value=module):
+        loop_thread = asyncio.run(run())
+
+    resolve.assert_awaited_once()
+    assert dsm_threads and dsm_threads[0] != loop_thread
+
+
+def test_rules_setting_refuses_odd_digits_and_drops_repeats():
+    from config import parse_rule_ids
+
+    superscript_two = chr(178)
+    assert parse_rule_ids("7," + superscript_two) is None
+    assert parse_rule_ids("7,7,8") == [7, 8]
+
+
+def test_alert_tools_refuse_undeclared_arguments(monkeypatch):
+    import mcp_server
+    from mcp_server import SynologyMCPServer, ToolFailureError
+
+    monkeypatch.setattr(mcp_server.config, "stop_alert_tag", TAG)
+    monkeypatch.setattr(mcp_server.config, "stop_alert_rules", [4])
+    server = SynologyMCPServer()
+    module = MagicMock()
+    with patch.object(server, "_get_base_url", return_value="https://nas:5001"), patch.object(
+        server, "_get_notification", return_value=module
+    ):
+        with pytest.raises(ToolFailureError):
+            asyncio.run(server._dispatch_tool("synology_container_stop_alert_status", {"rule_ids": [9]}))
+
+    module.stop_alert_status.assert_not_called()
+    assert "synology_container_stop_alert_set" in SynologyMCPServer._STRICT_ARG_TOOLS

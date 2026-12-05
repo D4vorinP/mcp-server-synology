@@ -20,11 +20,12 @@ logger = logging.getLogger("synology-mcp")
 
 
 def parse_rule_ids(raw: str) -> Optional[List[int]]:
-    """Comma-separated rule ids; [] when empty, None when any part is not a number."""
+    """Comma-separated rule ids, repeats dropped; [] when empty, None when any part is not a number."""
     parts = [part.strip() for part in raw.split(",") if part.strip()]
-    if not all(part.isdigit() for part in parts):
+    # isdigit() also accepts "²", which int() then rejects while the server starts.
+    if not all(part.isdecimal() for part in parts):
         return None
-    return [int(part) for part in parts]
+    return list(dict.fromkeys(int(part) for part in parts))
 
 # XDG Base Directory Specification: ~/.config/synology-mcp/
 XDG_CONFIG_HOME: Path = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
