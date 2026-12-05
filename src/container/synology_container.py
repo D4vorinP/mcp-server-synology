@@ -480,12 +480,18 @@ class SynologyContainer:
         if error:
             return error
 
+        return self._delete_image_request(name, tag)
+
+    def _delete_image_request(self, repository: str, tag: str) -> Dict[str, Any]:
+        """Delete one tagged image with the payload DSM's own Container Manager sends.
+
+        DSM answers bare `name`/`tag` parameters with error 114 ("Lost parameters").
+        """
         return self._make_request(
             self.image_api,
             self.image_version,
             "delete",
-            name=name,
-            tag=tag,
+            images=json.dumps([{"repository": repository, "tags": [tag]}]),
         )
 
     def prune_images(self) -> Dict[str, Any]:
@@ -572,13 +578,7 @@ class SynologyContainer:
         deleted = []
         errors = []
         for full_name, repository, tag in candidates:
-            result = self._make_request(
-                self.image_api,
-                self.image_version,
-                "delete",
-                name=repository,
-                tag=tag,
-            )
+            result = self._delete_image_request(repository, tag)
             if result.get("success"):
                 deleted.append(full_name)
             else:

@@ -451,7 +451,7 @@ def test_image_prune_removes_only_unreferenced_images():
     assert result["data"]["skipped"] == ["caddy:<none>"]
     assert request.call_count == 1
     assert request.call_args.args == ("SYNO.Docker.Image", 1, "delete")
-    assert request.call_args.kwargs == {"name": "nginx", "tag": "latest"}
+    assert request.call_args.kwargs == {"images": json.dumps([{"repository": "nginx", "tags": ["latest"]}])}
 
 
 def test_image_prune_preview_is_read_only_and_reports_candidates():
@@ -703,9 +703,9 @@ def test_image_methods_wire_format_matches_dsm():
 
     delete_data = post.call_args_list[3].kwargs["data"]
     assert delete_data["method"] == "delete"
-    assert delete_data["name"] == "caddy"
-    assert delete_data["tag"] == "alpine"
-    assert "images" not in delete_data
+    assert json.loads(delete_data["images"]) == [{"repository": "caddy", "tags": ["alpine"]}]
+    assert "name" not in delete_data
+    assert "tag" not in delete_data
 
     pull_data = post.call_args_list[4].kwargs["data"]
     assert pull_data["method"] == "pull_start"
