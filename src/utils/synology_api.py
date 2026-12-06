@@ -401,6 +401,8 @@ class SynologyAPIClient:
                 parsed = json.loads(bytes(body).decode("utf-8"))
                 return parsed
 
+            # The cut may split a character; dropping its remains keeps the tail within 8 KB.
+            log_tail = scrub_secrets(bytes(tail).decode("utf-8", errors="ignore"))
             matches = list(re.finditer(rb"Exit Code:\s*(-?\d+)", bytes(tail)))
             match = matches[-1] if matches else None
             if not match:
@@ -409,6 +411,7 @@ class SynologyAPIClient:
                     "error": {
                         "code": "stream_incomplete",
                         "message": "DSM stream ended without an exit code",
+                        "log_tail": log_tail,
                     },
                 }
 
@@ -419,9 +422,10 @@ class SynologyAPIClient:
                     "error": {
                         "code": f"stream_exit_{exit_code}",
                         "message": f"DSM stream operation exited with code {exit_code}",
+                        "log_tail": log_tail,
                     },
                 }
-            return {"success": True, "data": {"exit_code": exit_code}}
+            return {"success": True, "data": {"exit_code": exit_code, "log_tail": log_tail}}
         except requests.RequestException as exc:
             return {
                 "success": False,

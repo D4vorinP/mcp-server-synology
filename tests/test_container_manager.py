@@ -175,7 +175,7 @@ def test_project_name_methods_find_project_id_before_calling_dsm(method_name, ap
     ) as post:
         result = getattr(container, method_name)("watchtower")
 
-    expected_data = {"exit_code": 0} if api_method.endswith("_stream") else {}
+    expected_data = {"exit_code": 0, "log_tail": "working\nExit Code: 0\n"} if api_method.endswith("_stream") else {}
     assert result == {"data": expected_data, "success": True}
 
     list_data = post.call_args_list[0].kwargs["data"]
@@ -210,6 +210,50 @@ def test_project_stream_failure_returns_structured_exit_code():
 
     assert result["success"] is False
     assert result["error"]["code"] == "stream_exit_17"
+    assert result["error"]["log_tail"] == "compose failed\nExit Code: 17\n"
+
+
+def test_a_stream_cut_off_without_an_exit_code_keeps_its_last_output():
+    """A build DSM ends early still says what it was doing when it stopped."""
+    container = _container()
+    cut = MagicMock()
+    cut.iter_content.return_value = [b"Step 14/15 : RUN python -m pytest -q\n", b"FAILED tests/test_x.py::test_y\n"]
+    cut.raise_for_status = MagicMock()
+    cut.close = MagicMock()
+
+    with patch(
+        "utils.synology_api.requests.post",
+        side_effect=[
+            _successful_response({"abc-123": {"id": "abc-123", "name": "media"}}),
+            cut,
+        ],
+    ):
+        result = container.build_project("media")
+
+    assert result["error"]["code"] == "stream_incomplete"
+    assert result["error"]["log_tail"].endswith("FAILED tests/test_x.py::test_y\n")
+
+
+def test_the_log_tail_keeps_only_the_last_8_kb():
+    """A whole build log would flood the caller; its end holds the verdict."""
+    container = _container()
+    long = MagicMock()
+    long.iter_content.return_value = ["é".encode() * 6000, b"last line\nExit Code: 0\n"]
+    long.raise_for_status = MagicMock()
+    long.close = MagicMock()
+
+    with patch(
+        "utils.synology_api.requests.post",
+        side_effect=[
+            _successful_response({"abc-123": {"id": "abc-123", "name": "media"}}),
+            long,
+        ],
+    ):
+        result = container.build_project("media")
+
+    tail = result["data"]["log_tail"]
+    assert len(tail.encode()) <= 8192
+    assert tail.endswith("last line\nExit Code: 0\n")
 
 
 def test_project_stream_uses_final_exit_code_marker():
